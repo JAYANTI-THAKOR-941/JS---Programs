@@ -1,0 +1,376 @@
+!============================================================
+! HQ-ROUTER — Cisco IOS Configuration
+! Device:    Cisco ISR 4321 (PT: Router-PT or 2911)
+! Role:      Headquarters Edge Router
+! Location:  HQ Data Center
+! Author:    Enterprise Network Lab
+! Version:   1.0
+!============================================================
+
+!------------------------------------------------------------
+! SECTION 1: Basic Device Setup
+!------------------------------------------------------------
+enable
+configure terminal
+
+hostname HQ-ROUTER
+
+! Disable DNS lookup to prevent delay on mistyped commands
+no ip domain-lookup
+
+! Encrypted enable secret (Class-5 MD5 — use 'enable algorithm-type scrypt' on real IOS XE)
+enable secret Str0ng$ecret2024
+
+! Message of the Day Banner
+banner motd #
+============================================================
+ AUTHORIZED ACCESS ONLY — HQ-ROUTER
+ Enterprise Network Infrastructure & Security Lab
+ Unauthorized access is strictly prohibited.
+============================================================
+#
+
+! Console and VTY hardening
+line console 0
+ logging synchronous
+ exec-timeout 5 0
+ password C0ns0le$ecure!
+ login local
+exit
+
+line aux 0
+ no exec
+ transport input none
+exit
+
+! Service settings
+service password-encryption
+service timestamps log datetime msec localtime
+service timestamps debug datetime msec
+no service tcp-small-servers
+no service udp-small-servers
+
+!------------------------------------------------------------
+! SECTION 2: Local User Accounts
+!------------------------------------------------------------
+! Level 15 = full admin; Level 5 = limited (monitoring only)
+username admin privilege 15 secret Adm!n$ecure2024
+username netops privilege 5 secret N3t0ps$ecure!
+username readonly privilege 1 secret R3ad0nly!23
+
+!------------------------------------------------------------
+! SECTION 3: SSH Version 2 Configuration
+!------------------------------------------------------------
+ip domain-name entlab.local
+
+! Generate 2048-bit RSA key for SSH v2
+crypto key generate rsa modulus 2048
+
+ip ssh version 2
+ip ssh time-out 60
+ip ssh authentication-retries 3
+ip ssh source-interface GigabitEthernet0/0/0.50
+
+! VTY lines — SSH only, no Telnet
+line vty 0 4
+ transport input ssh
+ login local
+ exec-timeout 10 0
+ privilege level 15
+exit
+
+!------------------------------------------------------------
+! SECTION 4: Interface Configuration
+!------------------------------------------------------------
+! --- GigabitEthernet0/0/0 — WAN uplink toward ISP-ROUTER ---
+interface GigabitEthernet0/0/0
+ description WAN_UPLINK_TO_ISP
+ ip address 203.0.113.2 255.255.255.252
+ no ip proxy-arp
+ no shutdown
+exit
+
+! --- GigabitEthernet0/0/1 — LAN trunk to HQ-CORE-SW ---
+interface GigabitEthernet0/0/1
+ description LAN_TRUNK_TO_HQ_CORE_SW
+ no ip address
+ no shutdown
+exit
+
+!------------------------------------------------------------
+! SECTION 5: Sub-interfaces for Inter-VLAN Routing (Router-on-a-Stick)
+!------------------------------------------------------------
+! VLAN 10 — IT Department
+interface GigabitEthernet0/0/1.10
+ description VLAN10_IT
+ encapsulation dot1Q 10
+ ip address 192.168.10.1 255.255.255.0
+ ip helper-address 192.168.40.20
+ ip access-group IT_INBOUND in
+exit
+
+! VLAN 20 — HR Department
+interface GigabitEthernet0/0/1.20
+ description VLAN20_HR
+ encapsulation dot1Q 20
+ ip address 192.168.20.1 255.255.255.0
+ ip helper-address 192.168.40.20
+ ip access-group HR_INBOUND in
+exit
+
+! VLAN 30 — Finance Department
+interface GigabitEthernet0/0/1.30
+ description VLAN30_FINANCE
+ encapsulation dot1Q 30
+ ip address 192.168.30.1 255.255.255.0
+ ip helper-address 192.168.40.20
+ ip access-group FINANCE_INBOUND in
+exit
+
+! VLAN 40 — Server Farm
+interface GigabitEthernet0/0/1.40
+ description VLAN40_SERVERS
+ encapsulation dot1Q 40
+ ip address 192.168.40.1 255.255.255.0
+exit
+
+! VLAN 50 — Management
+interface GigabitEthernet0/0/1.50
+ description VLAN50_MGMT
+ encapsulation dot1Q 50
+ ip address 192.168.50.1 255.255.255.0
+exit
+
+! VLAN 60 — Guest Network
+interface GigabitEthernet0/0/1.60
+ description VLAN60_GUEST
+ encapsulation dot1Q 60
+ ip address 192.168.60.1 255.255.255.0
+ ip helper-address 192.168.40.20
+ ip access-group GUEST_INBOUND in
+exit
+
+! --- GigabitEthernet0/0/2 — Link to Branch via WAN ---
+interface GigabitEthernet0/0/2
+ description WAN_TO_BRANCH_ROUTER
+ ip address 10.10.10.1 255.255.255.252
+ no shutdown
+exit
+
+! Loopback for OSPF router-id stability
+interface Loopback0
+ description OSPF_ROUTER_ID
+ ip address 1.1.1.1 255.255.255.255
+exit
+
+!------------------------------------------------------------
+! SECTION 6: IPv6 Configuration (Dual-Stack)
+!------------------------------------------------------------
+ipv6 unicast-routing
+
+interface GigabitEthernet0/0/1.10
+ ipv6 address 2001:DB8:CAFE:10::1/64
+ ipv6 nd other-config-flag
+exit
+
+interface GigabitEthernet0/0/1.20
+ ipv6 address 2001:DB8:CAFE:20::1/64
+exit
+
+interface GigabitEthernet0/0/1.30
+ ipv6 address 2001:DB8:CAFE:30::1/64
+exit
+
+interface GigabitEthernet0/0/1.40
+ ipv6 address 2001:DB8:CAFE:40::1/64
+exit
+
+interface GigabitEthernet0/0/1.50
+ ipv6 address 2001:DB8:CAFE:50::1/64
+exit
+
+interface GigabitEthernet0/0/1.60
+ ipv6 address 2001:DB8:CAFE:60::1/64
+exit
+
+interface GigabitEthernet0/0/2
+ ipv6 address 2001:DB8:DEAD:1::1/64
+exit
+
+!------------------------------------------------------------
+! SECTION 7: DHCP Pools
+!------------------------------------------------------------
+! Exclude statically assigned addresses from DHCP
+ip dhcp excluded-address 192.168.10.1 192.168.10.20
+ip dhcp excluded-address 192.168.20.1 192.168.20.20
+ip dhcp excluded-address 192.168.30.1 192.168.30.20
+ip dhcp excluded-address 192.168.40.1 192.168.40.30
+ip dhcp excluded-address 192.168.50.1 192.168.50.20
+ip dhcp excluded-address 192.168.60.1 192.168.60.10
+
+! Pool — IT VLAN 10
+ip dhcp pool VLAN10_IT
+ network 192.168.10.0 255.255.255.0
+ default-router 192.168.10.1
+ dns-server 192.168.40.21
+ domain-name it.entlab.local
+ lease 1
+exit
+
+! Pool — HR VLAN 20
+ip dhcp pool VLAN20_HR
+ network 192.168.20.0 255.255.255.0
+ default-router 192.168.20.1
+ dns-server 192.168.40.21
+ domain-name hr.entlab.local
+ lease 1
+exit
+
+! Pool — Finance VLAN 30
+ip dhcp pool VLAN30_FINANCE
+ network 192.168.30.0 255.255.255.0
+ default-router 192.168.30.1
+ dns-server 192.168.40.21
+ domain-name finance.entlab.local
+ lease 1
+exit
+
+! Pool — Guest VLAN 60
+ip dhcp pool VLAN60_GUEST
+ network 192.168.60.0 255.255.255.0
+ default-router 192.168.60.1
+ dns-server 8.8.8.8
+ domain-name guest.entlab.local
+ lease 0 4
+exit
+
+!------------------------------------------------------------
+! SECTION 8: OSPF Dynamic Routing
+!------------------------------------------------------------
+router ospf 1
+ router-id 1.1.1.1
+ passive-interface default
+ no passive-interface GigabitEthernet0/0/2
+ no passive-interface Loopback0
+ network 192.168.10.0 0.0.0.255 area 0
+ network 192.168.20.0 0.0.0.255 area 0
+ network 192.168.30.0 0.0.0.255 area 0
+ network 192.168.40.0 0.0.0.255 area 0
+ network 192.168.50.0 0.0.0.255 area 0
+ network 192.168.60.0 0.0.0.255 area 0
+ network 10.10.10.0 0.0.0.3 area 0
+ network 1.1.1.1 0.0.0.0 area 0
+ ! Propagate the NAT default route to branch
+ default-information originate
+exit
+
+!------------------------------------------------------------
+! SECTION 9: Static Routes
+!------------------------------------------------------------
+! Default route to ISP
+ip route 0.0.0.0 0.0.0.0 203.0.113.1
+
+! IPv6 default route
+ipv6 route ::/0 GigabitEthernet0/0/0
+
+!------------------------------------------------------------
+! SECTION 10: NAT / PAT Configuration
+!------------------------------------------------------------
+! Define inside NAT interfaces
+interface GigabitEthernet0/0/0
+ ip nat outside
+exit
+
+interface GigabitEthernet0/0/1.10
+ ip nat inside
+exit
+interface GigabitEthernet0/0/1.20
+ ip nat inside
+exit
+interface GigabitEthernet0/0/1.30
+ ip nat inside
+exit
+interface GigabitEthernet0/0/1.40
+ ip nat inside
+exit
+interface GigabitEthernet0/0/1.50
+ ip nat inside
+exit
+interface GigabitEthernet0/0/1.60
+ ip nat inside
+exit
+
+! Standard ACL to define NAT source (all internal subnets EXCEPT guest toward internal)
+ip access-list standard NAT_INSIDE_SOURCES
+ permit 192.168.10.0 0.0.0.255
+ permit 192.168.20.0 0.0.0.255
+ permit 192.168.30.0 0.0.0.255
+ permit 192.168.40.0 0.0.0.255
+ permit 192.168.50.0 0.0.0.255
+ permit 192.168.60.0 0.0.0.255
+exit
+
+! PAT (NAT Overload) — translate all inside traffic to WAN IP
+ip nat inside source list NAT_INSIDE_SOURCES interface GigabitEthernet0/0/0 overload
+
+!------------------------------------------------------------
+! SECTION 11: Access Control Lists (Security Policies)
+!------------------------------------------------------------
+
+! --- ACL: IT_INBOUND — IT can access everything ---
+ip access-list extended IT_INBOUND
+ remark *** IT DEPARTMENT — FULL ACCESS ***
+ permit ip 192.168.10.0 0.0.0.255 any
+exit
+
+! --- ACL: HR_INBOUND — HR blocked from Finance, allowed elsewhere ---
+ip access-list extended HR_INBOUND
+ remark *** HR DEPARTMENT — BLOCKED FROM FINANCE ***
+ deny   ip 192.168.20.0 0.0.0.255 192.168.30.0 0.0.0.255
+ permit ip 192.168.20.0 0.0.0.255 any
+exit
+
+! --- ACL: FINANCE_INBOUND — Finance is isolated from HR and Guest ---
+ip access-list extended FINANCE_INBOUND
+ remark *** FINANCE DEPARTMENT — RESTRICTED ACCESS ***
+ deny   ip 192.168.30.0 0.0.0.255 192.168.20.0 0.0.0.255
+ deny   ip 192.168.30.0 0.0.0.255 192.168.60.0 0.0.0.255
+ permit ip 192.168.30.0 0.0.0.255 192.168.40.0 0.0.0.255
+ permit ip 192.168.30.0 0.0.0.255 192.168.50.0 0.0.0.255
+ deny   ip 192.168.30.0 0.0.0.255 any
+exit
+
+! --- ACL: GUEST_INBOUND — Guest blocked from all RFC1918, allowed internet only ---
+ip access-list extended GUEST_INBOUND
+ remark *** GUEST NETWORK — INTERNET ONLY ***
+ deny   ip 192.168.60.0 0.0.0.255 10.0.0.0 0.255.255.255
+ deny   ip 192.168.60.0 0.0.0.255 172.16.0.0 0.15.255.255
+ deny   ip 192.168.60.0 0.0.0.255 192.168.0.0 0.0.255.255
+ permit ip 192.168.60.0 0.0.0.255 any
+exit
+
+! --- ACL: SSH Management — restrict SSH to management hosts ---
+ip access-list standard SSH_MGMT_ACCESS
+ remark *** ONLY MGMT VLAN CAN SSH TO DEVICES ***
+ permit 192.168.50.0 0.0.0.255
+ permit 192.168.10.0 0.0.0.255
+ deny   any log
+exit
+
+line vty 0 4
+ access-class SSH_MGMT_ACCESS in
+exit
+
+!------------------------------------------------------------
+! SECTION 12: Logging
+!------------------------------------------------------------
+logging buffered 16384
+logging console critical
+logging trap informational
+service timestamps log datetime msec
+
+!------------------------------------------------------------
+! SECTION 13: Save Configuration
+!------------------------------------------------------------
+end
+write memory

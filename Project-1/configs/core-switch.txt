@@ -1,0 +1,182 @@
+!============================================================
+! HQ-CORE-SW — Cisco IOS Configuration
+! Device:    Cisco Catalyst 3560/3650 (PT: 3560-24PS or SW-PT)
+! Role:      Headquarters Core / Distribution Switch
+! Location:  HQ Data Center
+! Author:    Enterprise Network Lab
+! Version:   1.0
+!============================================================
+
+!------------------------------------------------------------
+! SECTION 1: Basic Device Setup
+!------------------------------------------------------------
+enable
+configure terminal
+
+hostname HQ-CORE-SW
+
+no ip domain-lookup
+enable secret Str0ng$ecret2024
+
+banner motd #
+============================================================
+ AUTHORIZED ACCESS ONLY — HQ-CORE-SW
+ Enterprise Network Infrastructure & Security Lab
+============================================================
+#
+
+line console 0
+ logging synchronous
+ exec-timeout 5 0
+ login local
+exit
+
+service password-encryption
+service timestamps log datetime msec
+
+!------------------------------------------------------------
+! SECTION 2: Local Users
+!------------------------------------------------------------
+username admin privilege 15 secret Adm!n$ecure2024
+username netops privilege 5 secret N3t0ps$ecure!
+
+!------------------------------------------------------------
+! SECTION 3: SSH Configuration
+!------------------------------------------------------------
+ip domain-name entlab.local
+crypto key generate rsa modulus 2048
+ip ssh version 2
+ip ssh time-out 60
+
+line vty 0 15
+ transport input ssh
+ login local
+ exec-timeout 10 0
+exit
+
+ip access-list standard SSH_MGMT_ACCESS
+ permit 192.168.50.0 0.0.0.255
+ permit 192.168.10.0 0.0.0.255
+ deny   any log
+exit
+
+line vty 0 15
+ access-class SSH_MGMT_ACCESS in
+exit
+
+!------------------------------------------------------------
+! SECTION 4: VLAN Database
+!------------------------------------------------------------
+vlan 10
+ name IT_DEPARTMENT
+exit
+vlan 20
+ name HR_DEPARTMENT
+exit
+vlan 30
+ name FINANCE_DEPARTMENT
+exit
+vlan 40
+ name SERVER_FARM
+exit
+vlan 50
+ name MANAGEMENT
+exit
+vlan 60
+ name GUEST_NETWORK
+exit
+vlan 99
+ name UNUSED_PARKING
+exit
+
+!------------------------------------------------------------
+! SECTION 5: Spanning Tree Configuration
+!------------------------------------------------------------
+! Make HQ-CORE-SW the STP root for all VLANs
+spanning-tree mode pvst
+spanning-tree vlan 10,20,30,40,50,60 priority 4096
+spanning-tree vlan 10 priority 4096
+spanning-tree vlan 20 priority 4096
+spanning-tree vlan 30 priority 4096
+spanning-tree vlan 40 priority 4096
+spanning-tree vlan 50 priority 4096
+spanning-tree vlan 60 priority 4096
+
+! PortFast and BPDU Guard on access ports (applied later per-interface)
+spanning-tree portfast default
+spanning-tree portfast bpduguard default
+
+!------------------------------------------------------------
+! SECTION 6: EtherChannel — Uplink Redundancy to HQ-ACCESS-SW1
+!------------------------------------------------------------
+! NOTE: EtherChannel requires Packet Tracer 3560 with matching
+!       interfaces on both ends. Using LACP (802.3ad) protocol.
+!
+! Two physical links bundled → Port-Channel 1
+
+interface range FastEthernet0/23 - 24
+ description LACP_TO_HQ_ACCESS_SW1
+ channel-group 1 mode active
+ no shutdown
+exit
+
+interface Port-channel 1
+ description LACP_BUNDLE_TO_ACCESS_SW1
+ switchport mode trunk
+ switchport trunk native vlan 50
+ switchport trunk allowed vlan 10,20,30,40,50,60
+exit
+
+!------------------------------------------------------------
+! SECTION 7: Trunk Port toward HQ-ROUTER
+!------------------------------------------------------------
+interface GigabitEthernet0/1
+ description TRUNK_TO_HQ_ROUTER
+ switchport mode trunk
+ switchport trunk native vlan 50
+ switchport trunk allowed vlan 10,20,30,40,50,60
+ no shutdown
+exit
+
+!------------------------------------------------------------
+! SECTION 8: Trunk Port toward HQ-ACCESS-SW2
+!------------------------------------------------------------
+interface GigabitEthernet0/2
+ description TRUNK_TO_HQ_ACCESS_SW2
+ switchport mode trunk
+ switchport trunk native vlan 50
+ switchport trunk allowed vlan 10,20,30,40,50,60
+ no shutdown
+exit
+
+!------------------------------------------------------------
+! SECTION 9: Management SVI
+!------------------------------------------------------------
+interface vlan 50
+ description MANAGEMENT_SVI
+ ip address 192.168.50.2 255.255.255.0
+ no shutdown
+exit
+
+ip default-gateway 192.168.50.1
+
+!------------------------------------------------------------
+! SECTION 10: Shutdown Unused Ports and Place in VLAN 99
+!------------------------------------------------------------
+interface range FastEthernet0/1 - 20
+ switchport mode access
+ switchport access vlan 99
+ shutdown
+exit
+
+!------------------------------------------------------------
+! SECTION 11: Logging
+!------------------------------------------------------------
+logging buffered 8192
+logging console critical
+
+!------------------------------------------------------------
+! SECTION 12: Save
+!------------------------------------------------------------
+end
+write memory
